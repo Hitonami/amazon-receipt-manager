@@ -1,0 +1,17 @@
+{
+  "name": "receipt-manager",
+  "productName": "Amazon領収書管理",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Amazonの領収書・請求書PDFを整理する会計アプリ",
+  "license": "AGPL-3.0-or-later",
+  "scripts": {
+    "prepare-app": "node scripts/prepare.mjs",
+    "start": "npm run prepare-app && electron build/app",
+    "test": "node test/parse.mjs",
+    "package": "npm run prepare-app && node scripts/package.mjs",
+    "smoke": "node test/smoke.mjs"
+  },
+  "devDependencies": { "@electron/packager": "18.4.4", "electron": "44.13.3", "playwright-core": "1.56.1" }
+}

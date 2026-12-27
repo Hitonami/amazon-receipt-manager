@@ -1,0 +1,9 @@
+node_modules/
+build/
+dist/
+shots/
+.DS_Store
+# 実在の領収書は個人情報を含むため、入れない
+*.pdf
+*.csv
+*.zip

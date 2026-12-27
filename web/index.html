@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>Amazon領収書管理</title>
+<meta name="claude:search" content="Amazonの領収書・請求書PDFを整理する会計ソフト。PDFをドラッグ&amp;ドロップすると注文番号・品名・金額を読み取り、PDFごと保存する。品名、注文番号、日付、金額、予算で検索し、PDFやCSVを取り出せる。予算別・月別の集計つき。別タブにPDFの本文を書き換えるエディタがある。receipt manager, expense ledger, PDF editor.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bar:light-dark(#fff,#262322);--ink:light-dark(#1d1a19,#f1ecea);--sub:light-dark(#655d5a,#b3a9a5);--desk:light-dark(#b9b1ac,#161413);--line:light-dark(#dcd5d1,#413b39);--red:light-dark(#c8141d,#ff6a63);--onred:light-dark(#fff,#2a0504);--soft:light-dark(#f4efec,#332e2c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;display:flex;flex-direction:column;background:var(--desk);color:var(--ink);font:15px/1.6 "Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",sans-serif;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button,select,.num{min-height:36px;border:1px solid var(--line);background:var(--bar);border-radius:6px;padding:0 12px;cursor:pointer}
+button:hover:not(:disabled,[aria-pressed=true]){background:var(--soft)}button:disabled{opacity:.4;cursor:default}
+button[aria-pressed=true]{background:var(--ink);color:var(--bar)}
+.go{background:var(--red)!important;color:var(--onred);border-color:transparent;font-weight:700}
+:focus-visible{outline:3px solid var(--red);outline-offset:1px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media (pointer:coarse){button,select,.num{min-height:44px}}
+</style></head><body>
+<style>
+header{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 16px;background:var(--bar);border-bottom:1px solid var(--line)}
+h1{font-size:16px;margin:0 10px 0 0;font-weight:700;white-space:nowrap}
+#tools{display:contents}
+#name{color:var(--sub);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 60px}
+nav{display:flex}nav button{border-radius:0;margin-left:-1px}nav button:first-child{border-radius:6px 0 0 6px;margin:0}nav button:last-child{border-radius:0 6px 6px 0}
+#sum{white-space:nowrap;margin-left:auto}#sum b{font-size:19px}
+#find{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 16px;background:var(--soft);border-bottom:1px solid var(--line)}
+#find input{flex:1 1 140px;min-height:36px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:var(--bar);font-size:16px}
+#hits{font-size:14px;color:var(--sub);min-width:5em}
+</style>
+<header>
+<h1>Amazon領収書管理</h1>
+<nav aria-label="画面の切り替え"><button id="vb" aria-pressed="true">領収書</button><button id="ve" aria-pressed="false">PDF編集</button></nav><span id="name"></span>
+<span id="sum">購入総額 <b id="sumv">…</b></span>
+<button id="open" hidden>PDFを開く</button><span id="tools" hidden>
+<button id="undo" disabled>元に戻す</button><button id="redo" disabled>やり直す</button>
+<button id="add" aria-pressed="false">文字を追加</button><button id="findb" aria-pressed="false">検索・置換</button>
+<select id="zoom" aria-label="表示倍率"><option value="fit">幅に合わせる</option><option value="0.75">75%</option><option value="1">100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select>
+<button id="save" class="go">PDFを保存</button></span>
+<claude-share></claude-share>
+<input id="file" type="file" accept="application/pdf,.pdf" hidden>
+</header>
+<div id="find" hidden><input id="q" aria-label="検索する文字" placeholder="検索する文字"><input id="rep" aria-label="置換後の文字" placeholder="置換後の文字"><button id="next">次へ</button><button id="all">すべて置換</button><span id="hits" role="status"></span></div>
+<style>
+main{flex:1;display:flex;min-height:0}
+#desk{flex:1;overflow:auto scroll;padding:20px 16px;position:relative}
+.pg{position:relative;margin:0 auto 20px;background:#fff;box-shadow:0 1px 5px #0005}
+.pg canvas{display:block;width:100%;height:100%}
+.u{position:absolute;border-radius:2px;cursor:text}
+.u:hover,.u:focus-visible{outline:1.5px solid #c8141d;outline-offset:2px;background:#c8141d12}
+.u.on{outline:2px solid #c8141d;outline-offset:2px;pointer-events:none}
+.adding .u{pointer-events:none}.adding .pg{cursor:crosshair}
+.note{position:absolute;left:8px;top:8px;right:8px;background:#fff3f2;color:#7a0d13;border:1px solid #e9b1ae;border-radius:6px;padding:6px 10px;font-size:13px;width:fit-content}
+#start{max-width:620px;margin:6vh auto;background:var(--bar);border-radius:10px;padding:clamp(24px,5vw,44px)}
+#start h2{font-size:clamp(26px,4.5vw,36px);line-height:1.25;margin:0 0 12px;text-wrap:balance}
+#start p{margin:0 0 14px}#start .row{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0}#start .row button{min-height:46px;padding:0 20px}
+#start small{display:block;color:var(--sub);font-size:13px}
+#load{height:6px;background:var(--soft);border-radius:3px;overflow:hidden;margin:6px 0 16px}#load i{display:block;height:100%;width:0;background:var(--red)}
+.drop #desk{box-shadow:inset 0 0 0 4px var(--red)}
+aside{width:360px;background:var(--bar);border-left:1px solid var(--line);display:flex;flex-direction:column;gap:10px;padding:14px 16px;overflow:auto}
+aside h2{font-size:15px;margin:0}
+#t{flex:1 1 200px;min-height:110px;resize:none;border:1px solid var(--line);border-radius:6px;padding:10px 12px;background:light-dark(#fff,#1b1918);font-size:16px;line-height:1.75}
+.row2{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+aside label{font-size:14px;display:flex;gap:6px;align-items:center}
+.num{width:76px;cursor:text}#col{width:44px;height:36px;padding:3px;border:1px solid var(--line);border-radius:6px;background:var(--bar)}
+#font{flex:1 1 150px}#msg{font-size:14px;margin:0;padding:0;list-style:none}#msg li{padding:7px 10px;background:var(--soft);border-radius:6px;margin-bottom:6px}#msg .bad{color:var(--red);font-weight:500}
+.hint{font-size:13px;color:var(--sub);margin:0}
+#toast{position:fixed;inset:60px auto auto 50%;transform:translateX(-50%);border:0;margin:0;background:var(--ink);color:var(--bar);padding:9px 16px;border-radius:6px;max-width:min(440px,calc(100vw - 32px));z-index:9;font-size:14px}
+dialog{border:0;border-radius:10px;padding:24px;background:var(--bar);color:var(--ink);max-width:380px}dialog::backdrop{background:#0008}dialog input{width:100%;min-height:44px;margin:10px 0;padding:0 10px;font-size:16px;border:1px solid var(--line);border-radius:6px;background:transparent}
+@media(max-width:860px){main{flex-direction:column}aside{width:auto;max-height:52%;border-left:0;border-top:1px solid var(--line)}#t{flex:1 0 110px}#desk{padding:12px 16px}#name{display:none}}
+</style>
+<main id="edit" hidden>
+<div id="desk">
+ <section id="start"><h2>PDFの文章を、<br>そのまま打ち直す</h2>
+ <p>段落をクリックして書き換えると、元の書体・大きさ・色を保ったまま行を組み直します。PDFはこの端末の中だけで処理し、外部には送りません。</p>
+ <div class="row"><button class="go" id="open2">PDFを開く</button><button id="sample">見本で試す</button></div>
+ <div id="loadbox"><small id="loadt">編集エンジンを読み込み中</small><div id="load"><i></i></div></div>
+ <small>ここにPDFを落としても開けます。「領収書」に登録済みのPDFは、ここで編集しても変わりません。スキャン画像だけのPDF、縦書き、斜めの文字は書き換えられません。</small>
+ <small style="margin-top:12px">PDF処理に <a href="https://mupdf.com/" style="color:inherit">MuPDF</a>（AGPL-3.0）、補助書体に Noto Sans JP / Noto Serif JP（OFL）、文字認識に Tesseract（Apache-2.0）を使用。</small></section>
+</div>
+<aside id="ed" hidden aria-label="段落の編集">
+ <h2 id="edh">段落を編集</h2>
+ <textarea id="t" aria-label="段落の文章" spellcheck="false"></textarea>
+ <div class="row2"><select id="font" aria-label="書体"></select><button id="b" aria-pressed="false" aria-label="太字"><b>B</b></button><button id="i" aria-pressed="false" aria-label="斜体（欧文のみ）" title="斜体（欧文のみ）"><i>I</i></button></div>
+ <div class="row2"><label>大きさ<input class="num" id="size" type="number" min="3" max="200" step="0.5"></label><label>色<input id="col" type="color"></label>
+ <select id="al" aria-label="揃え方"><option value="">揃え: 自動</option><option value="left">左揃え</option><option value="center">中央揃え</option><option value="right">右揃え</option><option value="justify">両端揃え</option></select></div>
+ <p class="hint">文字を選択してから変えると、その部分だけに効きます。</p>
+ <label><input type="checkbox" id="fit" checked>はみ出すときは文字を縮めて収める</label>
+ <ul id="msg" role="status"></ul>
+ <div class="row2"><button id="ok" class="go">確定</button><button id="no">取り消す</button><button id="del">段落を削除</button></div>
+</aside>
+</main>
+<div id="toast" role="status" popover="manual"></div>
+<style>
+#books{flex:1;overflow-y:auto;background:var(--bar)}#books>section{padding:16px max(16px,calc(50vw - 620px))}
+#top{background:var(--desk)}#dz{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:100%;min-height:128px;padding:16px;border:2px dashed var(--sub);border-radius:10px;background:var(--bar);text-align:center}
+#dz b{font-size:19px}#dz span{font-size:14px;color:var(--sub)}.drop #dz{border:3px solid var(--red)}.drop #dz b{color:var(--red)}
+#prog{margin:10px 0 0;padding:10px 14px;background:var(--bar);border-radius:8px;font-size:14px}#prog ul{margin:6px 0 0;padding:0;list-style:none;max-height:150px;overflow:auto}#prog li{padding:4px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}#prog .row2{justify-content:space-between}
+#dz.has{min-height:92px;padding:10px}#dz.has b{font-size:16px}#dz.has span:last-child{display:none}#more{display:none}
+#fm>*{flex:none}#fm label{align-content:start}
+#flt{display:grid;grid-template-columns:repeat(auto-fit,minmax(122px,1fr));gap:8px;align-items:end;padding-bottom:8px!important}#flt label{font-size:13px;color:var(--sub);display:grid;gap:2px}#flt .w{grid-column:span 2}
+#books input:not([type=checkbox]),#books select,#dt input:not([type=checkbox]),#dt textarea{width:100%;min-height:42px;padding:6px 10px;font-size:16px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--ink)}#books select{background:var(--bar)}
+#res{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding-top:8px!important;padding-bottom:10px!important}#res .n{margin-right:auto;font-size:15px}#res .n b{font-size:clamp(24px,4vw,32px);line-height:1.2;display:block}
+#agg{padding-top:0!important;padding-bottom:12px!important}#agg summary{cursor:pointer;min-height:36px;font-weight:500}#agg>details>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:20px 36px;padding:6px 0 10px}#agg h3{font-size:15px;margin:0 0 6px}.br{display:grid;grid-template-columns:7.5em minmax(0,1fr) 6.5em;gap:8px;align-items:center;font-size:14px;padding:3px 0}.br span:first-child{overflow-wrap:anywhere}.br span:last-child{text-align:right;font-variant-numeric:tabular-nums}.br i{display:block;height:12px;background:var(--red);border-radius:0 3px 3px 0;min-width:2px}
+#list{padding-top:0!important;padding-bottom:90px!important}.r{display:grid;grid-template-columns:32px 6.6em minmax(0,1fr) 7.5em 7.4em;gap:4px 12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.r.h{border-top:2px solid var(--ink);font-size:13px;color:var(--sub);padding:6px 0}.r.h span:nth-of-type(3),.r .a{text-align:right}.r .a{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}.r .a small{display:block;font-size:12px;font-weight:400;color:var(--sub)}
+.r input[type=checkbox]{width:20px;height:20px;accent-color:var(--red);margin:6px}.r .k{text-align:right}.r .k button{padding:0 9px}.r .t{border:0;background:none;padding:2px 0;text-align:left;min-height:0;width:100%;line-height:1.5}.r .t:hover{background:none!important;text-decoration:underline;text-underline-offset:3px}.r .t b{font-weight:500;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.r .m{font-size:13px;color:var(--sub);display:flex;flex-wrap:wrap;gap:2px 12px;overflow-wrap:anywhere}.r .m em{font-style:normal;color:var(--red);font-weight:500}.r .m strong{color:var(--ink);font-weight:500}.ms{display:flex;flex-wrap:wrap;gap:2px 14px;margin-top:3px}.ic{display:inline-flex;align-items:center;gap:4px;font-size:13px;color:var(--ink)}.ic svg{flex:none}.ic.none{color:var(--sub)}.ic.part{color:var(--red);font-weight:500}.dc{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:4px 6px;padding:8px 0;border-top:1px solid var(--line)}.dc .hint,.dc .mr{grid-column:1/-1}#fm .dc .row2{position:static;border:0;padding:0;margin:0}.dc input{font-size:14px!important}
+#bar{position:sticky;bottom:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--bar);border-top:2px solid var(--red);padding-top:10px!important;padding-bottom:12px!important}#bar b{margin-right:8px}#bar #bset{width:170px}
+#emp{padding:40px 0;text-align:center;color:var(--sub)}
+#dt{width:min(1120px,calc(100vw - 24px));max-width:none;height:min(860px,92vh);max-height:none;padding:0;overflow:hidden}#dt[open]{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}
+#pv{background:var(--desk);overflow:auto;padding:14px}#pv canvas{display:block;width:100%;background:#fff;margin-bottom:10px;box-shadow:0 1px 4px #0005}#pv p{margin:0;padding:14px;background:var(--bar);border-radius:8px}
+#fm{overflow:auto;padding:18px 20px 0;display:flex;flex-direction:column;gap:10px}#fm h2{font-size:20px;margin:0}#fm label{font-size:13px;color:var(--sub);display:grid;gap:2px}#fm .g{display:grid;grid-template-columns:1fr 1fr;gap:10px}#fm label.c{display:flex;align-items:center;gap:8px;font-size:15px;color:var(--ink)}#fm .c input{width:20px;height:20px;accent-color:var(--red)}
+.it{display:grid;grid-template-columns:minmax(0,1fr) 62px 104px 36px;gap:6px;padding:6px 0;border-top:1px solid var(--line)}.it textarea{field-sizing:content;resize:vertical;font-size:14px!important}.it input{text-align:right;padding:6px!important}.it button{padding:0}.it .e{text-align:right;padding:8px 6px}
+.wn{color:var(--red);font-size:14px;font-weight:500;margin:0}#fm .row2{position:sticky;bottom:0;margin-top:auto;background:var(--bar);padding:10px 0 14px;border-top:1px solid var(--line)}
+#foot{border-top:1px solid var(--line);font-size:13px;color:var(--sub)}#foot p{margin:0 0 8px;max-width:75ch}#foot .row2{margin-top:6px}
+@media(max-width:700px){.r{grid-template-columns:32px minmax(0,1fr) auto}.r.h{display:none}.r>.d{grid-column:2;grid-row:1;font-size:13px;color:var(--sub)}.r>.a{grid-column:3;grid-row:1}.r>input{grid-row:1/3}.r>.p{grid-column:2;grid-row:2}.r>.k{grid-column:3;grid-row:2}#dt[open]{grid-template-columns:minmax(0,1fr);grid-template-rows:34% minmax(0,1fr)}.it{grid-template-columns:minmax(0,1fr) 104px 36px}.it textarea,.it .nm{grid-column:1/-1}#flt{grid-template-columns:1fr 1fr}#more{display:block;grid-column:1/-1}#flt:not(.on)>.y{display:none}}
+</style>
+<div id="books">
+<section id="top"><button id="dz"><b>ここにAmazonの領収書・請求書PDFをドラッグ&amp;ドロップ</b><span>請求書と注文の詳細は、注文ごとに1件へまとめて保存します。複数やフォルダごとでも構いません</span><span>クリックして選ぶこともできます</span></button>
+<div id="prog" role="status" hidden></div><input id="bfile" type="file" accept="application/pdf,.pdf,.zip" multiple hidden></section>
+<section id="flt">
+<label class="w">検索<input id="fq" type="search" placeholder="品名、注文番号、請求書番号、販売元、メモ" autocomplete="off"></label><button id="more" aria-expanded="false">期間・金額・予算で絞り込む</button>
+<label class="y">期間（注文日）<select id="fp"><option value="">すべて</option><option value="fy">今年度</option><option value="py">前年度</option><option value="m">今月</option><option value="pm">先月</option><option value="c">日付を指定</option></select></label>
+<label class="fc y" hidden>開始日<input id="ff" type="date"></label><label class="fc y" hidden>終了日<input id="ft" type="date"></label>
+<label class="y">金額 下限<input id="fa" type="number" inputmode="numeric" placeholder="円"></label><label class="y">金額 上限<input id="fb" type="number" inputmode="numeric" placeholder="円"></label>
+<label class="y">予算<select id="fg"></select></label>
+<label class="y">状態<select id="fs"><option value="">すべて</option><option value="n">未処理</option><option value="d">処理済み</option><option value="i">請求書がない・不足</option><option value="o">注文の詳細がない</option><option value="w">要確認</option><option value="x">PDFなし</option></select></label>
+<label class="y">並び順<select id="fo"><option value="date">日付が新しい順</option><option value="old">日付が古い順</option><option value="high">金額が高い順</option><option value="low">金額が低い順</option><option value="at">登録が新しい順</option></select></label>
+</section>
+<section id="res"><span class="n"><b id="rv"></b><span id="rn"></span></span><button id="clr">条件を消す</button><button id="csv">表示中をCSVで保存</button><button id="zipv">表示中のPDFをZIPで保存</button></section>
+<section id="agg"><details><summary>予算別・月別の集計</summary><div><div><h3>予算別</h3><div id="ag"></div></div><div><h3>月別</h3><div id="am"></div></div></div></details></section>
+<section id="list"></section>
+<section id="bar" hidden><b id="bn"></b><input id="bset" list="bl" placeholder="予算の名前" aria-label="予算の名前"><button id="bgo">予算を付ける</button><button id="bdone">処理済みにする</button><button id="bone" class="go">1件ずつ保存</button><button id="bzip">ZIPで保存</button><button id="bdel">削除</button><button id="bno">選択をやめる</button></section>
+<section id="foot"><p id="fw"></p><p id="fu"></p><div class="row2"><button id="bak">全件をバックアップ（ZIP）</button><span>戻すときは、このZIPを上の枠に落としてください。</span></div></section>
+<datalist id="bl"></datalist>
+</div>
+<dialog id="dt" aria-labelledby="dth"><div id="pv"></div><div id="fm"></div></dialog>
+<dialog id="pw"><form method="dialog"><b>パスワードが必要なPDFです</b><input id="pwi" type="password" aria-label="PDFのパスワード" autocomplete="off"><div class="row2"><button class="go" value="ok">開く</button><button value="">やめる</button></div></form></dialog>
+<script type="module">
+import { init, Editor, align, FALLBACK } from './engine.js';
+import * as R from './rename.js';
+import { books } from './books.js';
+const $ = id => document.getElementById(id), desk = $('desk'), T = $('t');
+let M, E, sel = null, fname = '', order = '', undoS = [], redoS = [], zoom = 'fit', gen = 0, found = null, tt;
+// 開いているダイアログより手前に出す
+const toast = (m, ms = 3500) => { const t = $('toast'); clearTimeout(tt); if (t.matches(':popover-open')) t.hidePopover(); if (!m) return; t.textContent = m; t.showPopover(); if (ms) tt = setTimeout(() => t.hidePopover(), ms); };
+// 編集操作は必ず一つずつ順番に行う
+let chain = Promise.resolve();
+const run = f => (chain = chain.then(f).catch(e => { console.error(e); toast('処理できませんでした: ' + (e.message || e)); }));
+
+/* 読み込み */
+async function get(url, prog) {
+  const r = await fetch(url); if (!r.ok) throw new Error(url + ' を読み込めません');
+  const total = +r.headers.get('content-length') || 0, rd = r.body.getReader(), parts = []; let n = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; prog?.(n, total); }
+  const b = new Uint8Array(n); let o = 0; for (const p of parts) { b.set(p, o); o += p.length; } return b;
+}
+const mb = n => (n / 1048576).toFixed(1) + ' MB';
+const ready = (async () => {
+  const wasm = await get(WASM(), n => { $('loadt').textContent = `編集エンジンを読み込み中 ${mb(n)} / 約10 MB`; $('load').firstChild.style.width = Math.min(100, n / 104085.5) + '%'; });
+  globalThis.$libmupdf_wasm_Module = { wasmBinary: wasm.buffer, printErr() {} };
+  M = await import('./mupdf.js'); init(M); R.init(M); $('loadbox').hidden = true;
+})().catch(e => { $('loadt').textContent = '編集エンジンを読み込めませんでした。ページを再読み込みしてください。（' + e.message + '）'; throw e; });
+function WASM() { return './mupdf-wasm.wasm'; }
+const fontCache = new Map();
+const loadFont = p => { if (!fontCache.has(p)) { const j = get('./' + p, n => toast(`和文書体を読み込み中 ${mb(n)}`, 0)).then(b => { toast(''); return b; }); j.catch(() => fontCache.delete(p)); fontCache.set(p, j); } return fontCache.get(p); };
+
+async function open(bytes, name, password) {
+  await ready;
+  let ed;
+  try { ed = new Editor(bytes, { password, loadFont }); }
+  catch (e) {
+    if (e.message === 'PASSWORD') { if (password) toast('パスワードが違います'); $('pwi').value = ''; $('pw').returnValue = ''; $('pw').showModal(); $('pw').onclose = () => { if ($('pw').returnValue === 'ok') run(() => open(bytes, name, $('pwi').value)); }; return; }
+    return toast(e.message === 'NO_EDIT' ? 'このPDFは作成者が編集を禁止しています。編集用パスワードがあれば、それで開けるPDFを用意してください。' : 'PDFとして読み込めませんでした。', 7000);
+  }
+  E = ed; fname = name.replace(/\.pdf$/i, ''); order = '';
+  try { order = (await R.readOrder(bytes, { image: false })).list[0] || ''; } catch { }
+  $('name').textContent = name; if (order) toast(`注文番号 ${order} を保存名に付けます`, 5000); undoS = []; redoS = []; found = null; closeEd();
+  $('tools').hidden = false; $('start')?.remove(); build(); btns();
+}
+async function pick(f) { if (f) { const b = new Uint8Array(await f.arrayBuffer()); run(() => open(b, f.name)); } }
+$('open').onclick = $('open2').onclick = () => $('file').click();
+$('file').onchange = e => { pick(e.target.files[0]); e.target.value = ''; };
+addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drop'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drop'); });
+addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drop'); if (!$('edit').hidden) pick(e.dataTransfer.files[0]); else B.drop(e.dataTransfer); });
+$('sample').onclick = () => run(async () => {
+  await ready;
+  const d = new M.PDFDocument(); d.insertPage(0, d.addPage([0, 0, 595, 842], 0, {}, '')); 
+  const e = new Editor(d.saveToBuffer('').asUint8Array().slice(), { loadFont });
+  const put = async (x, y, w, size, font, bold, text) => { const u = await e.blank(0, x, y); u.size = size; u.pitch = size * 1.7; u.x1 = x + w; u.align = 'justify'; const s = { ...u.seed, size, m: [size, 0, 0, -size], ov: { font, bold } }; await e.apply(0, [{ unit: u, chars: Array.from(text).map(c => ({ ...s, c, isNew: true })) }]); };
+  await put(72, 110, 451, 20, 'sans-jp', true, '試料作製の手順（見本）');
+  await put(72, 160, 451, 11, 'serif-jp', false, 'この文書は操作を試すための見本です。段落をクリックすると、文章を自由に打ち直せます。文字を増やしたり減らしたりすると、行の折り返しは自動で組み直されます。');
+  await put(72, 240, 451, 11, 'serif-jp', false, '流路の型にシリコーン樹脂を流し込み、真空で気泡を抜いたあと、80℃のオーブンで2時間加熱して硬化させます。硬化後は型からゆっくりはがし、端をカッターで整えてください。');
+  await put(72, 320, 451, 11, 'times', false, 'The device was rinsed with ethanol and dried before use. Click this paragraph and change a few words to see how the lines are rebuilt.');
+  await open(e.save(), '見本.pdf');
+});
+
+/* ページの表示 */
+let io;
+const scale = pg => zoom === 'fit' ? Math.min(2.2, (desk.clientWidth - 34) / pg.w) : +zoom * 96 / 72;
+function build() {
+  io?.disconnect(); const top = desk.scrollTop / (desk.scrollHeight || 1); desk.replaceChildren(); gen++;
+  io = new IntersectionObserver(es => { for (const e of es) { e.target._v = e.isIntersecting; if (e.isIntersecting && !e.target._ok) run(() => draw(e.target)); else if (!e.isIntersecting && e.target._ok) { e.target.replaceChildren(); e.target._ok = false; } } }, { root: desk, rootMargin: '900px 0px' });
+  for (let i = 0; i < E.count; i++) {
+    const p = E.doc.loadPage(i), b = p.getBounds(), el = document.createElement('div'); p.destroy();
+    el.className = 'pg'; el.dataset.i = i; const w = b[2] - b[0], h = b[3] - b[1], s = scale({ w }); el._s = s;
+    el.style.width = w * s + 'px'; el.style.height = h * s + 'px'; el.setAttribute('aria-label', `${i + 1}ページ`);
+    desk.append(el); io.observe(el);
+  }
+  desk.scrollTop = top * desk.scrollHeight;
+}
+const pageEl = i => desk.querySelector(`.pg[data-i="${i}"]`);
+async function draw(el) {
+  if (!el?.isConnected || !el._v && el._ok === undefined) return;
+  const i = +el.dataset.i, s = el._s, r = E.render(i, Math.min(s * Math.min(devicePixelRatio || 1, 2), 5));
+  const cv = document.createElement('canvas'); cv.width = r.w; cv.height = r.h; cv.getContext('2d').putImageData(new ImageData(r.data, r.w, r.h), 0, 0);
+  const pg = E.page(i), f = document.createDocumentFragment(); f.append(cv);
+  pg.units.forEach((u, k) => {
+    const d = document.createElement('div'); d.className = 'u'; d.tabIndex = 0; d.role = 'button'; d.setAttribute('aria-label', '編集: ' + u.text.slice(0, 40));
+    box(d, u, pg, s); d.onclick = ev => { ev.stopPropagation(); select(i, k); }; d.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); select(i, k); } };
+    if (sel && sel.pi === i && same(sel.u, u)) d.classList.add('on');
+    f.append(d);
+  });
+  if (sel && sel.pi === i && !pg.units.some(u => same(sel.u, u))) { const d = document.createElement('div'); d.className = 'u on'; box(d, sel.u, pg, s); f.append(d); }
+  const note = pg.units.length ? (pg.skipped ? '縦書き・斜めの文字は書き換えの対象外です' : '') : 'このページには書き換えられる文字がありません（画像だけのページの可能性があります）';
+  if (note && !pg.units.length) { const n = document.createElement('div'); n.className = 'note'; n.textContent = note; f.append(n); }
+  el.replaceChildren(f); el._ok = true;
+}
+const same = (a, b) => a === b || Math.abs(a.x0 - b.x0) < 1 && Math.abs(a.top - b.top) < 1.5;
+const box = (d, u, pg, s) => Object.assign(d.style, { left: (u.x0 - pg.x0) * s + 'px', top: (u.top - pg.y0) * s + 'px', width: Math.max(8, (u.lines.length ? u.x1 - u.x0 : 60) * s) + 'px', height: (u.bottom - u.top) * s + 'px' });
+$('zoom').onchange = e => { zoom = e.target.value; run(build); };
+let rz; new ResizeObserver(() => { if (E && zoom === 'fit') { clearTimeout(rz); rz = setTimeout(() => { const p = desk.querySelector('.pg'); if (p && Math.abs(p.offsetWidth - (desk.clientWidth - 34)) > 3) run(async () => { build(); if (sel) pageEl(sel.pi)?.scrollIntoView({ block: 'nearest' }); }); }, 150); } }).observe(desk);
+
+/* 段落の編集 */
+$('font').innerHTML = '<option value="">書体: 元のまま</option>' + Object.entries(FALLBACK).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
+const cp = n => Array.from(T.value.slice(0, n)).length;
+function select(pi, k, range) { run(async () => { await commit(); const u = E.page(pi).units[k]; if (u) openEd(pi, u, range); }); }
+function openEd(pi, u, range) {
+  sel = { pi, u, cur: u.chars, al: '', applied: false, dirty: false };
+  $('ed').hidden = false; $('edh').textContent = u.lines.length ? '段落を編集' : '文字を追加'; $('del').hidden = !u.lines.length;
+  T.value = u.text; $('al').value = ''; $('msg').replaceChildren(); T.focus({ preventScroll: true });
+  if (range) T.setSelectionRange(...range); else T.setSelectionRange(T.value.length, T.value.length);
+  desk.querySelectorAll('.u.on').forEach(e => e.classList.remove('on'));
+  run(() => draw(pageEl(pi))); sync();
+}
+function closeEd() { sel = null; $('ed').hidden = true; clearTimeout(pt); }
+function sync() { // 書式ボタンを、カーソル位置の文字に合わせる
+  if (!sel) return; const a = cp(T.selectionStart), c = sel.cur[Math.min(a === cp(T.selectionEnd) ? Math.max(0, a - 1) : a, sel.cur.length - 1)] || sel.u.seed; if (!c) return;
+  const o = { ...sel.next, ...c.ov };
+  $('font').value = o.font || ''; $('b').setAttribute('aria-pressed', !!(o.bold ?? c.f?.bold)); $('i').setAttribute('aria-pressed', !!(o.italic ?? c.f?.italic));
+  if (document.activeElement !== $('size')) $('size').value = Math.round(c.size * (o.scale || 1) * 10) / 10;
+  $('col').value = '#' + (o.color || c.color).map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+}
+let pt, comp = false;
+const later = (ms = 280) => { clearTimeout(pt); pt = setTimeout(() => run(preview), ms); };
+T.addEventListener('compositionstart', () => comp = true); T.addEventListener('compositionend', () => { comp = false; typed(); });
+T.addEventListener('input', () => { if (!comp) typed(); });
+function typed() {
+  if (!sel) return;
+  const u = sel.u, before = sel.cur;
+  sel.cur = !before.length ? Array.from(T.value).map(c => ({ ...u.seed || u.chars[0], id: undefined, line: undefined, code: undefined, lig: null, c, isNew: true, ov: sel.next })) : align(before, T.value);
+  if (T.value === u.text && !sel.cur.some(c => c.ov)) sel.cur = u.chars;
+  sel.dirty = true; later();
+}
+document.addEventListener('selectionchange', () => { if (document.activeElement === T) sync(); });
+function style(patch) {
+  if (!sel) return; let a = cp(T.selectionStart), b = cp(T.selectionEnd); if (a === b) { a = 0; b = sel.cur.length; sel.next = { ...sel.next, ...patch }; }
+  sel.cur = sel.cur.map((c, i) => { if (i < a || i >= b) return c; const ov = { ...c.ov, ...patch }; if (patch.size) { ov.scale = patch.size / c.size; delete ov.size; } for (const k in ov) if (ov[k] === undefined) delete ov[k]; return { ...c, root: c.root || c, ov: Object.keys(ov).length ? ov : undefined }; });
+  sel.dirty = true; sync(); later(60);
+}
+$('font').onchange = e => style({ font: e.target.value || undefined });
+for (const [id, k] of [['b', 'bold'], ['i', 'italic']]) $(id).onclick = e => style({ [k]: e.currentTarget.getAttribute('aria-pressed') !== 'true' });
+$('size').onchange = e => { const v = +e.target.value; if (v >= 3 && v <= 200) style({ size: v }); };
+$('col').onchange = e => style({ color: [1, 3, 5].map(i => parseInt(e.target.value.slice(i, i + 2), 16) / 255) });
+$('al').onchange = e => { if (sel) { sel.al = e.target.value; sel.dirty = true; later(0); } };
+$('fit').onchange = () => { if (sel?.applied) { sel.dirty = true; later(0); } };
+
+// 入力のたびに実際のPDFへ書き込み、直前の書き込みは取り消す。見えているものがそのまま保存される
+async function preview() {
+  if (!sel || !sel.dirty) return; const s = sel; s.dirty = false;
+  if (s.applied) { E.undo(); s.applied = false; }
+  const same0 = s.cur === s.u.chars && !s.al, empty = !s.u.lines.length && !T.value.trim();
+  let r = null;
+  if (!same0 && !empty) { r = await E.apply(s.pi, [{ unit: s.u, chars: s.cur, align: s.al || undefined, fit: $('fit').checked }]); s.applied = true; redoS = []; found = null; }
+  await draw(pageEl(s.pi)); tell(r); btns();
+}
+function tell(r) {
+  const m = []; if (r) {
+    if (r.subs.length) m.push([`「${r.subs.slice(0, 20).join('')}${r.subs.length > 20 ? '…' : ''}」は、このPDF内に流用できる書体がないため、似た書体で補いました。`]);
+    if (r.reuse.length) m.push([`元の書体に無い文字は、このPDF内の似た書体で補いました: ${r.reuse.map(([n, c]) => `「${c.slice(0, 20)}」→ ${n}`).join('、')}`]);
+    if (r.scale < 1) m.push([`枠に収めるため、この段落を ${Math.round(r.scale * 100)}% に縮めました。`]);
+    if (r.overlap) m.push(['周りの内容と重なっているか、紙面からはみ出しています。文章を短くするか、文字を小さくしてください。', 1]);
+    if (r.miss.length) m.push([`「${r.miss.join('')}」は表示できる書体がないため、入りませんでした。`, 1]);
+  }
+  $('msg').replaceChildren(...m.map(([t, b]) => { const li = document.createElement('li'); li.textContent = t; if (b) li.className = 'bad'; return li; }));
+}
+async function commit() {
+  if (!sel) return; clearTimeout(pt); await preview();
+  const { applied, pi } = sel; if (applied) undoS.push({ n: 1, pi }); closeEd(); await draw(pageEl(pi)); btns();
+}
+$('ok').onclick = () => run(commit);
+const cancel = () => run(async () => { if (!sel) return; const { applied, pi } = sel; if (applied) E.undo(); closeEd(); await draw(pageEl(pi)); btns(); });
+$('no').onclick = cancel;
+$('del').onclick = () => run(async () => { if (!sel) return; T.value = ''; typed(); await commit(); toast('段落を削除しました（元に戻せます）'); });
+const btns = () => { $('undo').disabled = !undoS.length && !sel?.applied; $('redo').disabled = !redoS.length || !!sel; };
+const step = (from, to, f) => run(async () => {
+  if (sel) { await commit(); }
+  const g = from.pop(); if (!g) return; for (let k = 0; k < g.n; k++) E[f](); to.push(g); found = null;
+  for (const el of desk.querySelectorAll('.pg')) if (el._ok) await draw(el);
+  pageEl(g.pi)?.scrollIntoView({ block: 'nearest' }); btns();
+});
+$('undo').onclick = () => step(undoS, redoS, 'undo'); $('redo').onclick = () => step(redoS, undoS, 'redo');
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase(), c = e.metaKey || e.ctrlKey;
+  if (e.isComposing || document.querySelector('dialog[open]')) return;
+  if (e.key === 'Escape' && sel) { e.preventDefault(); cancel(); }
+  else if (c && k === 'enter' && sel) { e.preventDefault(); run(commit); }
+    else if (c && k === 'o' && !$('edit').hidden) { e.preventDefault(); $('file').click(); }
+  else if (!E || $('edit').hidden) return;
+  else if (c && k === 's') { e.preventDefault(); save(); }
+  else if (c && k === 'f') { e.preventDefault(); $('find').hidden = false; $('findb').setAttribute('aria-pressed', true); $('q').focus(); $('q').select(); }
+  else if (c && k === 'z' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $(e.shiftKey ? 'redo' : 'undo').click(); }
+});
+
+/* 文字を追加 */
+const adding = v => { desk.classList.toggle('adding', v); $('add').setAttribute('aria-pressed', v); };
+$('add').onclick = () => { const v = !desk.classList.contains('adding'); adding(v); if (v) toast('文字を置きたい場所をクリックしてください'); };
+desk.addEventListener('click', e => {
+  const el = e.target.closest('.pg'); if (!el || !desk.classList.contains('adding')) return;
+  const b = el.getBoundingClientRect(), s = el._s, pi = +el.dataset.i, x = (e.clientX - b.left) / s, y = (e.clientY - b.top) / s; adding(false);
+  run(async () => { await commit(); const pg = E.page(pi); openEd(pi, await E.blank(pi, x + pg.x0, y + pg.y0 + 4)); });
+});
+
+/* 検索・置換 */
+$('findb').onclick = () => { const v = $('find').hidden; $('find').hidden = !v; $('findb').setAttribute('aria-pressed', v); if (v) $('q').focus(); };
+async function scan() {
+  const q = $('q').value; if (!q) return []; if (found?.q === q) return found.l;
+  const l = []; for (let i = 0; i < E.count; i++) { E.page(i).units.forEach((u, k) => { for (let p = u.text.indexOf(q); p >= 0; p = u.text.indexOf(q, p + q.length)) l.push([i, k, p]); }); if (i % 10 === 9) { $('hits').textContent = `${i + 1} / ${E.count} ページ`; await new Promise(r => setTimeout(r)); } }
+  found = { q, l, at: -1 }; return l;
+}
+$('q').oninput = () => { found = null; $('hits').textContent = ''; };
+$('q').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) $('next').click(); };
+$('next').onclick = () => run(async () => {
+  await commit(); const l = await scan(); if (!l.length) return void ($('hits').textContent = $('q').value ? '見つかりません' : '');
+  found.at = (found.at + 1) % l.length; const [i, k, p] = l[found.at]; $('hits').textContent = `${found.at + 1} / ${l.length} 件`;
+  const el = pageEl(i), pg = E.page(i), u = pg.units[k]; desk.scrollTop = el.offsetTop + (u.top - pg.y0) * el._s - desk.clientHeight / 3;
+  openEd(i, u, [p, p + found.q.length]);
+});
+$('all').onclick = () => run(async () => {
+  await commit(); const l = await scan(), q = $('q').value, to = $('rep').value; if (!l.length) return void ($('hits').textContent = q ? '見つかりません' : '');
+  const pages = [...new Set(l.map(h => h[0]))]; let n = 0; const bad = [];
+  for (const i of pages) {
+    const us = E.page(i).units.filter(u => u.text.includes(q)), r = await E.apply(i, us.map(u => ({ unit: u, chars: align(u.chars, u.text.replaceAll(q, () => to)), fit: $('fit').checked })), '置換');
+    n++; if (r.overlap || r.miss.length) bad.push(i + 1); $('hits').textContent = `${n} / ${pages.length} ページ`; await new Promise(r => setTimeout(r));
+  }
+  undoS.push({ n, pi: pages[0] }); redoS = []; const c = l.length; found = null; $('hits').textContent = `${c} 件を置換`;
+  for (const el of desk.querySelectorAll('.pg')) if (el._ok) await draw(el);
+  if (bad.length) toast(`${bad.join('、')}ページに、はみ出しか入らない文字があります。確認してください。`, 8000); btns();
+});
+
+/* 保存 */
+const dl = window.claude?.use ? claude.use('downloads') : Promise.resolve(null);
+async function put(filename, data) {
+  if (window.nativeStore) return !!await nativeStore.saveOne(filename, new Uint8Array(await data.arrayBuffer()));
+  if (!window.claude?.use) { const a = document.createElement('a'); a.href = URL.createObjectURL(data); a.download = filename; a.click(); return true; }
+  const say = m => toast(m, 7000), d = await dl;
+  if (!d) return say('この画面では保存できません。claude.ai にログインし、研究室のアカウントで開いてください。');
+  try { await d.save({ filename, data }); return true; }
+  catch (e) { say(e.code === 'declined' ? '保存を取りやめました' : e.code === 'host_unavailable' ? 'このアプリからは保存できません。パソコンのブラウザで開いて保存してください。' : '保存できませんでした: ' + (e.message || e.code)); }
+}
+/* 画面の切り替え */
+const B = books({ $, put, toast, run, ready, mupdf: () => M });
+const view = v => { $('books').hidden = v !== 'b'; $('edit').hidden = v !== 'e'; $('vb').setAttribute('aria-pressed', v === 'b'); $('ve').setAttribute('aria-pressed', v === 'e'); $('open').hidden = v !== 'e'; $('sum').hidden = v === 'e'; $('name').hidden = v !== 'e'; $('tools').hidden = v !== 'e' || !E; if (v !== 'e') { $('find').hidden = true; $('findb').setAttribute('aria-pressed', false); } };
+$('vb').onclick = () => { view('b'); }; $('ve').onclick = () => { view('e'); };
+const save = () => run(async () => {
+  await commit(); // 書き換えていなければ中身は元のまま、名前だけ付け替える
+  const base = R.newName(fname + '.pdf', order), changed = undoS.length > 0;
+  await put(changed || !order ? base.replace(/(_編集)?\.pdf$/, '_編集.pdf') : base, new Blob([changed ? E.save() : E.bytes], { type: 'application/pdf' })) && toast('保存しました');
+});
+$('save').onclick = save;
+view('b');
+// Mac版のメニューやDockからの操作
+window.nativeStore?.on((k, v) => { if (k === 'files') { view('b'); B.add(v.map(f => new File([f.data], f.name))); } else if (k === 'open') { $('edit').hidden ? $('bfile').click() : $('file').click(); } else if (k === 'find') { if ($('edit').hidden) $('fq').focus(); } else if (k === 'backup') { view('b'); $('bak').click(); } });
+globalThis.__app = { // 動作確認用
+  get E() { return E; }, run, idle: () => chain };
+</script>
+</body></html>
