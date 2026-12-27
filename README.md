@@ -1,6 +1,6 @@
 # Amazon領収書管理
 
-Amazonの請求書（invoice）と「注文の詳細」PDFを、注文番号ごとに整理・検索・集計するアプリです。macOS（Appleシリコン）とWindows（x64）で動きます。
+Amazonの請求書（invoice）と「注文の詳細」PDFを、注文番号ごとに整理・検索・集計するアプリです。macOS（Appleシリコン / Intel）とWindows（x64）で動きます。
 
 - `web/` 画面と処理の本体。Web版とデスクトップ版で共通
 - `desktop/` デスクトップ版の外枠（Electron）とアイコン
