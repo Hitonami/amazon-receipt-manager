@@ -14,7 +14,7 @@ npm run package # アプリを dist/ に作る
 npm run smoke   # 作ったアプリを起動してテスト
 ```
 
-`main` に送るたびに、GitHub ActionsがMacとWindowsでビルドと起動テストを行います。`v1.0.1` のようなタグを付けると、Releasesに配布用ZIPが載ります（`package.json` の `version` も合わせてください）。
+`main` に送るたびに、GitHub ActionsがMacとWindowsでビルドと起動テストを行います。Appleシリコン版の起動テスト（`test-mac-arm64`）は、GitHubの機械が混雑すると実行されないことがありますが、アプリは `build` でできています。`v1.0.1` のようなタグを付けると、Releasesに配布用ZIPが載ります（`package.json` の `version` も合わせてください）。
 
 **実在の領収書は住所などを含むため、リポジトリに入れないでください。**
 

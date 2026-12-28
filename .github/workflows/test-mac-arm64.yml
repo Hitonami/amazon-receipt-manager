@@ -1,0 +1,23 @@
+name: test-mac-arm64
+# build で作ったAppleシリコン版を、実機で起動して確かめる。混雑で実行されなくても、アプリ自体はできている
+on:
+  workflow_run: { workflows: [build], types: [completed], branches: [main] }
+permissions: { contents: read, actions: read }
+jobs:
+  smoke:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ github.event.workflow_run.head_sha }}' }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with: { name: app-mac-arm64, run-id: '${{ github.event.workflow_run.id }}', github-token: '${{ github.token }}' }
+      - run: |
+          mkdir -p dist/app-darwin-arm64
+          ditto -x -k receipt-manager-mac-arm64.zip dist/app-darwin-arm64
+          codesign --verify --deep --strict dist/app-darwin-arm64/*.app
+      - run: npm run smoke
