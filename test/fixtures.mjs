@@ -2,14 +2,20 @@
 import fs from 'node:fs';
 import * as M from '../web/mupdf.js';
 const font = new M.Font('NotoSansJP', fs.readFileSync('web/fonts/NotoSansJP-Regular.ttf'));
-function pdf(rows) {
-  const d = new M.PDFDocument(), f = d.addFont(font); let s = '';
+const pdf = (...pages) => { const d = new M.PDFDocument(), f = d.addFont(font); for (const rows of pages) {
+  let s = '';
   for (const [x, y, z, t] of rows) s += `BT /F ${z} Tf ${x} ${842 - y} Td <${[...t].map(c => font.encodeCharacter(c.codePointAt(0)).toString(16).padStart(4, '0')).join('')}> Tj ET\n`;
-  d.insertPage(-1, d.addPage([0, 0, 595, 842], 0, { Font: { F: f } }, s)); d.subsetFonts(); return d.saveToBuffer('compress').asUint8Array().slice();
+  d.insertPage(-1, d.addPage([0, 0, 595, 842], 0, { Font: { F: f } }, s)); }
+  d.subsetFonts(); return d.saveToBuffer('compress').asUint8Array().slice();
 }
 const NO = '249-0000000-1111111', total = [100, 40];
 const invoice = (inv, date, items, sum) => pdf([[493, 40, 14, '適格請求書'], [342, 97, 7.5, '発行者 見本ストア合同会社'], [344, 125, 7.5, '請求書発行日'], [441, 125, 7.5, date], [344, 138, 7.5, '請求書番号'], [441, 138, 7.5, inv], [35, 361, 7.5, '注文日'], [154, 361, 7.5, '2026-04-01'], [35, 374, 7.5, '注文番号'], [154, 374, 7.5, NO], [38, 418, 7.5, '内容'], [317, 418, 7.5, '数量'],
   ...items.flatMap(([n, m, q, a], i) => [[38, 450 + i * 60, 7.5, n], [38, 463 + i * 60, 7.5, m], [328, 450 + i * 60, 7.5, String(q)], [464, 450 + i * 60, 7.5, a], [527, 450 + i * 60, 7.5, a]]), [298, 675, 11.3, '合計'], [515, 675, 11.3, sum]]);
+// 1つのPDFに、出品者の違う請求書が2件入っている例（2件目は2ページにわたる）
+export const NUMBER2 = '503-0000000-2222222';
+const page = (inv, seller, items, sum) => [[493, 40, 14, '適格請求書'], [342, 97, 7.5, '発行者 ' + seller], [344, 125, 7.5, '請求書発行日'], [441, 125, 7.5, '2026-05-25'], [344, 138, 7.5, '請求書番号'], [441, 138, 7.5, inv], [35, 361, 7.5, '注文日'], [154, 361, 7.5, '2026-05-22'], [35, 374, 7.5, '注文番号'], [154, 374, 7.5, NUMBER2],
+  ...items.flatMap(([n, a], i) => [[38, 450 + i * 60, 7.5, n], [328, 450 + i * 60, 7.5, '1'], [464, 450 + i * 60, 7.5, a], [527, 450 + i * 60, 7.5, a]]), ...(sum ? [[298, 675, 11.3, '合計'], [515, 675, 11.3, sum]] : [])];
+export const combined = () => pdf(page('JPTEST000000A', '見本チューブ店', [['見本チューブ | B00000000A', '￥538']], '￥538'), page('JPTEST000000B', '見本ストア合同会社', [['見本ケーブル | B00000000B', '￥500']], ''), [[35, 40, 7.5, '請求書番号 JPTEST000000B'], [38, 100, 7.5, '見本プラグ | B00000000C'], [328, 100, 7.5, '1'], [464, 100, 7.5, '￥299'], [527, 100, 7.5, '￥299'], [298, 200, 11.3, '合計'], [515, 200, 11.3, '￥799']]);
 export const files = {
   'invoice-3.pdf': () => invoice('JPTEST0000002', '2026-04-05', [['見本モニター 24インチ', '白 | B000000002', 1, '￥4,000']], '￥4,000'),
   'invoice-2.pdf': () => invoice('JPTEST0000001', '2026-04-02', [['見本モニター 24インチ', '白 | B000000001', 1, '￥4,000'], ['見本ケーブル 1m', '黒 | B000000003', 2, '￥2,000']], '￥6,000'),

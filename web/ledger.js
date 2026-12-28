@@ -8,7 +8,23 @@ const day = s => { const m = n0(s || '').match(/(\d{4})\s*[年/.-]\s*(\d{1,2})\s
 const near = (a, b) => Math.abs(a.y - b.y) < 3;
 
 // lines: [{page, x, x1, y, size, t}]（yはページをまたいで通しの値）
+export const VERSION = 2; // 読み取り方の版。上げると、登録済みの請求書を保存したPDFから読み直す
+export const invs = d => d.invs || (d.inv ? [d.inv] : []);
+// 1つのPDFに複数の請求書が入っていることがある（出品者が違う場合など）。請求書番号が変わるページで区切り、すべて合算する
 export function parse(lines, no) {
+  const pages = new Map(); for (const l of lines) { if (!pages.has(l.page)) pages.set(l.page, []); pages.get(l.page).push(l); }
+  const parts = new Map(); let cur = '';
+  for (const p of pages.values()) {
+    const h = p.find(l => /^請求書番号/.test(n0(l.t))), v = h && (n0(h.t).match(/^請求書番号\s*([A-Z0-9][A-Z0-9-]{4,})$/)?.[1] || p.filter(o => o !== h && near(o, h) && o.x > h.x).sort((a, b) => a.x - b.x).map(o => n0(o.t))[0]);
+    if (v && /^[A-Z0-9-]{5,}$/.test(v)) cur = v; if (!parts.has(cur)) parts.set(cur, []); parts.get(cur).push(...p); // 番号のないページは前の請求書の続き
+  }
+  if (parts.size > 1 && parts.has('')) { const [first] = [...parts.keys()].filter(Boolean); parts.get(first).unshift(...parts.get('')); parts.delete(''); }
+  if (parts.size < 2) return { ...parseOne(lines, no), v: VERSION };
+  const l = [...parts.values()].map(p => parseOne(p, no)), uniq = f => [...new Set(l.map(f).filter(Boolean))].join('、'), other = l.some(d => d.other);
+  return { ...l[0], v: VERSION, invs: l.map(d => d.inv), inv: l.map(d => d.inv).join('、'), seller: uniq(d => d.seller), items: l.flatMap(d => d.items.map(i => ({ ...i, inv: d.inv, issued: d.issued, seller: i.seller || d.seller }))), adj: sum(l.map(d => d.adj)), warn: l.some(d => d.warn) || other,
+    note: [`このPDFには請求書が${l.length}件入っています（${l.map(d => fmt(total(d))).join(' + ')}）`, ...new Set(l.map(d => d.note).filter(Boolean)), other ? '別の注文番号の請求書が混ざっています。確認してください' : ''].filter(Boolean).join('。') };
+}
+function parseOne(lines, no) {
   const L = lines.filter(l => l.t.trim()).map(l => ({ ...l, n: n0(l.t), yen: yen(l.t) })), all = L.map(l => l.n).join('\n');
   // 見出しと同じ高さで、その右にある値
   const value = re => { const hits = L.filter(l => re.test(l.n)).sort((a, b) => b.size - a.size); for (const h of hits) { const v = L.filter(o => o !== h && near(o, h) && o.x > h.x).sort((a, b) => a.x - b.x)[0]; if (v) return v; } };
@@ -17,6 +33,7 @@ export function parse(lines, no) {
   let total = null, check = null;
   if (/請求書番号/.test(all)) {
     d.kind = 'invoice'; d.inv = (value(/^請求書番号$/)?.n || all.match(/請求書番号\s*([A-Z0-9-]+)/)?.[1] || '').replace(/[^\w-]/g, '');
+    const own = value(/^注文番号$/)?.n; d.other = !!(own && no && /^[\dD][\d-]+$/.test(own) && own !== no);
     d.date = day(value(/^注文日$/)?.n); d.issued = day(value(/^請求書発行日$/)?.n); d.seller = (all.match(/^発行者\s+(.+)$/m)?.[1] || value(/^発行者$/)?.n || '').trim(); total = amount(/^合計$/);
     // 明細: 数量と金額が同じ高さに並ぶ行。品名はその左側に数行にわたって続く
     const q = L.filter(l => /^\d{1,4}$/.test(l.n) && L.some(o => o.yen !== null && near(o, l) && o.x > l.x)).sort((a, b) => a.y - b.y);
@@ -65,7 +82,7 @@ export function orders(docs) {
   return [...m.values()].map(l => {
     // 同じ書類を取り直したものは、最後に登録したものだけを数える
     const last = kind => [...l.filter(d => d.kind === kind).sort((x, y) => (x.at || 0) - (y.at || 0)).reduce((q, d) => q.set(d.inv || (kind === 'order' ? '' : d), d), new Map()).values()];
-    const inv = last('invoice'), ord = last('order'), a = sum(inv.map(total)), b = sum(ord.map(total));
+    const seen = new Set(), inv = last('invoice').sort((x, y) => invs(y).length - invs(x).length || (y.at || 0) - (x.at || 0)).filter(d => { const n = invs(d), dup = n.length && n.every(v => seen.has(v)); n.forEach(v => seen.add(v)); return !dup; }), ord = last('order'), a = sum(inv.map(total)), b = sum(ord.map(total));
     let use = inv.length ? inv : ord.length ? ord : l, note = '';
     if (inv.length && ord.length && a !== b) { use = ord; note = `請求書の合計（${fmt(a)}）が注文の詳細（${fmt(b)}）${a < b ? 'より少ないため、請求書が足りない可能性があります。' : 'と違います。割引やポイントの利用が考えられます。'}注文の詳細の金額で集計しています`; }
     // 請求書のそろい具合: 注文の詳細より合計が少なければ、まだ足りない請求書がありそう
@@ -82,8 +99,8 @@ export function csv(list) {
   const q = v => { let s = String(v ?? ''); if (typeof v === 'string' && /^[=+\-@\t]/.test(s)) s = "'" + s; return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const rows = [['注文番号', '注文日', '請求書発行日', '発行者・販売元', '品名', 'ASIN', '数量', '金額（税込）', '予算', '処理状況', 'メモ', '書類', '請求書番号', '請求書の有無', '注文の詳細の有無', '保存名']];
   for (const { d, name, inv, ord } of list) {
-    const row = (n, asin, qty, amt, seller) => rows.push([d.no, d.date, d.issued || '', seller || d.seller || '', n, asin, qty, amt, d.budget || '', d.done ? '処理済み' : '未処理', d.memo || '', KIND[d.kind], d.inv, { ok: 'あり', part: '不足の可能性', none: 'なし' }[inv], ord === 'ok' ? 'あり' : 'なし', name]);
-    for (const i of d.items) row(i.name, i.asin, i.qty, i.amount, i.seller);
+    const row = (n, asin, qty, amt, seller, i = {}) => rows.push([d.no, d.date, i.issued || d.issued || '', seller || d.seller || '', n, asin, qty, amt, d.budget || '', d.done ? '処理済み' : '未処理', d.memo || '', KIND[d.kind], i.inv || d.inv, { ok: 'あり', part: '不足の可能性', none: 'なし' }[inv], ord === 'ok' ? 'あり' : 'なし', name]);
+    for (const i of d.items) row(i.name, i.asin, i.qty, i.amount, i.seller, i);
     if (d.adj) row('送料・割引など', '', 1, d.adj);
   }
   return '\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n') + '\r\n';

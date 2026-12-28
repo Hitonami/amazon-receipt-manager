@@ -1,7 +1,7 @@
 {
   "name": "receipt-manager",
   "productName": "Amazon領収書管理",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "Amazonの領収書・請求書PDFを整理する会計アプリ",

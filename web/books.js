@@ -41,7 +41,7 @@ export function books({ $, put, toast, run, ready, mupdf }) {
     if ([...S.docs.values()].some(d => d.pdf?.sha === sha)) { job.dup++; return; }
     const r = await R.readOrder(b, { note: m => { job.now = `${f.name}　${m}`; prog(); } }), d = L.parse(r.lines, r.list[0] || '');
     if (!d.no) { d.warn = true; d.note = '注文番号が見つかりません。' + (d.note || '必要なら入力してください'); } else if (r.ocr) { d.warn = true; d.note = '注文番号は画像から読み取りました。' + d.note; }
-    let k = L.keyOf(d, sha.slice(0, 16)); const old = S.docs.get(k) || (d.kind === 'other' && S.docs.get(L.keyOf(d, f.name))); if (old && !S.docs.has(k)) k = L.keyOf(d, f.name);
+    let k = L.keyOf(d, sha.slice(0, 16)); if (!S.docs.has(k)) k = [...S.docs].find(([q, o]) => d.kind === 'other' ? q === L.keyOf(d, f.name) : d.inv && o.kind === 'invoice' && o.no === d.no && L.invs(o).join() === L.invs(d).join())?.[0] || k; const old = S.docs.get(k);
     if (old && old.pdf) {
       if (L.total(old) === L.total(d) || old.edited) { job.dup++; log('同じ書類が登録済みのため、追加しませんでした'); return; }
       k = (k + '~' + sha.slice(0, 8)).slice(0, 190); log('同じ注文の書類ですが金額が違うため、新しい版として追加しました');
@@ -52,6 +52,19 @@ export function books({ $, put, toast, run, ready, mupdf }) {
     if (mate) Object.assign(d, { budget: mate.budget || '', memo: mate.memo || '', done: !!mate.done });
     const doc = old && !old.pdf ? { ...copy(old), issued: old.issued || d.issued, seller: old.seller || d.seller } : { ...d, file: f.name };
     S.set(k, { ...doc, pdf: meta, at: Date.now() }); job.add++; if (d.warn && !old) log(d.note);
+  }
+  // 登録済みの書類を、保存してあるPDFから読み直す。予算・メモ・保存名などは残す
+  async function reread(k, force) {
+    const o = S.docs.get(k); if (!o?.pdf) return; await ready; const r = await R.readOrder(await S.getFile(k), { image: !!force }), d = L.parse(r.lines, o.no || r.list[0] || ''), now = S.docs.get(k); if (!now || now.edited && !force) return;
+    if (d.kind === 'other' && !force) d.items = null; // 読み取れなかったら、版だけ進めて中身は変えない
+    const n = copy(d.items ? { ...now, ...d, date: d.date || now.date, edited: false } : { ...now, v: L.VERSION }); for (const q of ['invs', 'warn', 'edited']) if (!n[q] || d.items && q !== 'edited' && !d[q]) delete n[q];
+    S.set(k, n); return L.total(n) !== L.total(now);
+  }
+  let going = false;
+  async function refresh() { // 古い読み取り方で登録した請求書を直す。手で直したものには触らない
+    if (going || S.error) return; going = true; let n = 0;
+    try { for (const [k, d] of [...S.docs]) if (d.kind === 'invoice' && d.pdf && !d.edited && (d.v || 1) < L.VERSION) try { if (await reread(k)) n++; } catch (e) { console.warn(e); } } finally { going = false; }
+    if (n) toast(`登録済みの請求書${n}件をPDFから読み直し、金額を直しました`, 8000);
   }
   // バックアップのZIPから、予算やメモも含めて戻す。ただのPDFのZIPなら、中のPDFを登録する
   async function restore(f) {
@@ -65,6 +78,7 @@ export function books({ $, put, toast, run, ready, mupdf }) {
       if (old && (old.pdf || !b) || d.pdf && [...S.docs.values()].some(o => o.pdf?.sha === d.pdf.sha)) { job.dup++; continue; }
       const c = old ? copy(old) : copy(d); delete c.pdf; if (b) c.pdf = await S.putFile(k, b); S.set(k, c); job.add++;
     }
+    await refresh();
   }
   async function drop(dt) { // フォルダの中もたどる
     const es = [...dt.items].map(i => i.webkitGetAsEntry?.()).filter(Boolean), out = [], flat = [...dt.files];
@@ -135,7 +149,7 @@ export function books({ $, put, toast, run, ready, mupdf }) {
   const ICON = { ok: '<path d="M4 1.5h7l4 4v11H4z" fill="currentColor"/><path d="m6.4 10.6 2.2 2.2 4-4.4" fill="none" stroke="var(--bar)" stroke-width="1.8"/>', part: '<path d="M4 1.5h7l4 4v11H4z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M9.5 6.5v4.6M9.5 12.8v1.7" stroke="currentColor" stroke-width="1.8"/>', none: '<path d="M4 1.5h7l4 4v11H4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.4 2"/>' };
   function mark(kind, state, g) {
     const l = g.docs.filter(d => d.kind === kind), no = l.length && l.some(d => !d.pdf), st = state === 'ok' && no ? 'part' : state, e = h('span', 'ic ' + st), v = document.createElement('span'); v.innerHTML = `<svg viewBox="0 0 19 18" width="19" height="18" aria-hidden="true">${ICON[st]}</svg>`;
-    e.append(v.firstChild, L.KIND[kind] + (kind === 'invoice' && l.length > 1 ? ` ${l.length}件` : '') + (st === 'none' ? ' なし' : no ? ' PDFなし' : st === 'part' ? ' 不足？' : '')); return e;
+    e.append(v.firstChild, L.KIND[kind] + (c => kind === 'invoice' && c > 1 ? ` ${c}件` : '')(new Set(l.flatMap((d, i) => L.invs(d).length ? L.invs(d) : [i])).size) + (st === 'none' ? ' なし' : no ? ' PDFなし' : st === 'part' ? ' 不足？' : '')); return e;
   }
   const marks = g => h('div', 'ms', mark('invoice', g.inv, g), mark('order', g.ord, g));
   function row(g) {
@@ -180,7 +194,7 @@ export function books({ $, put, toast, run, ready, mupdf }) {
   $('bset').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) $('bgo').click(); };
   $('bdone').onclick = () => { const on = !picked().every(g => g.done); each(d => { d.done = on; }); };
   // 取り消せない削除は、2回押してもらう
-  const twice = (b, f) => { const t = b.textContent; b.onclick = () => { if (b.dataset.sure) { delete b.dataset.sure; b.textContent = t; f(); } else { b.dataset.sure = 1; b.textContent = '本当に削除（元に戻せません）'; setTimeout(() => { delete b.dataset.sure; b.textContent = t; }, 4000); } }; };
+  const twice = (b, f, ask = '本当に削除（元に戻せません）') => { const t = b.textContent; b.onclick = () => { if (b.dataset.sure) { delete b.dataset.sure; b.textContent = t; f(); } else { b.dataset.sure = 1; b.textContent = ask; setTimeout(() => { delete b.dataset.sure; b.textContent = t; }, 4000); } }; };
   twice($('bdel'), () => { const l = picked(); sel.clear(); run(async () => { for (const k of l.flatMap(g => g.ks)) await S.remove(k); toast(`${l.length}件の注文を削除しました`); }); });
   for (const i of ['fq', 'ff', 'ft', 'fa', 'fb']) $(i).oninput = () => { limit = 200; draw(); };
   for (const i of ['fp', 'fg', 'fs', 'fo']) $(i).onchange = () => { document.querySelectorAll('.fc').forEach(e => e.hidden = $('fp').value !== 'c'); limit = 200; draw(); };
@@ -212,11 +226,12 @@ export function books({ $, put, toast, run, ready, mupdf }) {
       if (mac && d.pdf) { const o = h('button', '', mac.mac ? 'Finderで表示' : 'フォルダーを開く'), pv = h('button', '', mac.mac ? 'プレビューで開く' : 'PDFを開く'), fail = e => toast(e.message.replace(/^.*Error: /, ''), 6000); o.onclick = () => mac.reveal(k, d.pdf.sha).catch(fail); pv.onclick = () => mac.openFile(k, d.pdf.sha).catch(fail); return h('div', 'dc', h('span', 'hint', `${L.KIND[d.kind]} ${d.inv}`), n, v, one, x, h('div', 'row2 mr', pv, o)); }
       return h('div', 'dc', h('span', 'hint', `${L.KIND[d.kind]} ${d.inv}${d.pdf ? '' : '　PDFなし'}`), n, v, one, x);
     });
+    const again = h('button', '', 'PDFから読み直す'); again.onclick = () => run(async () => { try { for (const k of g.ks) await reread(k, true); rename(); group(); const n = groups.find(q => q.ks.includes(g.ks[0])); if (n && $('dt').open) detail(n.id); toast('PDFから読み直しました'); } catch (e) { toast(e.message, 6000); } }); if (g.docs.some(d => d.edited)) twice(again, again.onclick, '手直しを消して読み直す');
     const tot = h('b', '', L.fmt(g.total)); tot.id = 'dta'; const H = h('h2', '', '注文 ', g.no || '（番号なし）', '　', tot); H.id = 'dth';
     const sv = h('button', 'go', g.files > 1 ? `${g.files}件のPDFをまとめて保存` : 'PDFを保存'), cl = h('button', '', '閉じる'), rm = h('button', '', '注文ごと削除'); sv.disabled = !g.files; sv.onclick = () => save([groups.find(x => x.id === open) || g]); cl.onclick = () => $('dt').close(); rm.style.marginLeft = 'auto'; twice(rm, () => { $('dt').close(); run(async () => { for (const k of g.ks) await S.remove(k); toast('削除しました'); }); });
     const bad = g.used.filter(d => d.warn && !d.edited), notes = [...bad.map(d => h('p', 'wn', d.note)), ...g.used.filter(d => d.note && !bad.includes(d)).map(d => h('p', 'hint', d.note)), ...(g.note ? [h('p', g.inv === 'part' ? 'wn' : 'hint', g.note)] : [])];
     if (bad.length) { const c = h('button', '', '確認済みにする'); c.onclick = () => { bad.forEach(d => upd(g.key.get(d), () => {}, true)); now(); detail(open); }; notes.push(c); }
-    F.replaceChildren(H, marks(g), ...notes, h('div', 'g', field('予算', 'budget', 'text', 'bl'), field('注文日', 'date', 'date')), h('label', 'c', dn, '処理済み'), field('メモ', 'memo', 'area'), h('div', '', h('span', 'hint', '品目（品名・数量・税込金額）'), items), h('div', '', h('span', 'hint', '書類'), ...docs), h('div', 'g', field('注文番号', 'no'), field('発行者・販売元', 'seller')), h('div', 'row2', sv, cl, rm));
+    F.replaceChildren(H, marks(g), ...notes, h('div', 'g', field('予算', 'budget', 'text', 'bl'), field('注文日', 'date', 'date')), h('label', 'c', dn, '処理済み'), field('メモ', 'memo', 'area'), h('div', '', h('span', 'hint', '品目（品名・数量・税込金額）'), items), h('div', '', h('span', 'hint', '書類'), ...docs, g.files ? again : ''), h('div', 'g', field('注文番号', 'no'), field('発行者・販売元', 'seller')), h('div', 'row2', sv, cl, rm));
     if (fresh) { $('dt').showModal(); F.scrollTop = 0; cl.focus({ preventScroll: true }); view = ''; }
     if (!g.ks.includes(view)) { const k = g.ks.find(k => S.docs.get(k)?.pdf); if (k) show(k); else { view = ''; $('pv').replaceChildren(h('p', '', 'この注文にはPDFが登録されていません。同じPDFを一覧の画面に落とすと、ここに付きます。')); } } else press();
   }
@@ -232,6 +247,6 @@ export function books({ $, put, toast, run, ready, mupdf }) {
     });
   }
   $('dt').onclose = () => { open = view = ''; $('pv').replaceChildren(); };
-  S.loaded.then(() => { S.ok = true; draw(); }); draw();
+  S.loaded.then(() => { S.ok = true; draw(); run(refresh); }); draw();
   return { drop, add, S };
 }
